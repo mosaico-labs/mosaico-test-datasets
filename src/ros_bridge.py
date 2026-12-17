@@ -41,11 +41,11 @@ class RosDataset:
 
     bags: Path
     ros_distro: Stores
-    topics: list[str] | None = None
-    output: Path | None = None  # default: <bags>/../reconstructed
+    topics: Optional[list[str]] = None
+    output: Optional[Path] = None  # default: <bags>/../reconstructed
     storage_plugin: StoragePlugin = StoragePlugin.MCAP  # ignored by the SDK for ROS1
-    start_ns: int | None = None
-    end_ns: int | None = None
+    start_ns: Optional[int] = None
+    end_ns: Optional[int] = None
 
     @classmethod
     def from_toml(cls, folder: Path) -> "RosDataset":
