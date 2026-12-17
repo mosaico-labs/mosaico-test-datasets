@@ -2,15 +2,13 @@
 Standalone helper functions used by the Mosaico dataset scripts.
 
 These are stateless utilities for discovering dataset folders on disk,
-connecting to Mosaico with a profile, and the click options shared by every
-bridge's commands. Config loading lives in each bridge (e.g.
-:func:`src.ros_bridge.load`).
+and connecting to Mosaico with a profile. Config loading lives in each
+bridge (e.g. :meth:`src.ros_bridge.RosDataset.from_toml`).
 """
 
 from pathlib import Path
 from typing import Optional
 
-import click
 from mosaicolabs import MosaicoClient
 from mosaicolabs_cli.utils.mosaico_profile import MosaicoProfile
 
@@ -39,19 +37,3 @@ def connect(profile: MosaicoProfile) -> MosaicoClient:
         enable_tls=profile.enable_tls,
         tls_cert_path=profile.tls_cert_path,
     )
-
-
-def dataset_options(f):
-    """Add the ``DATASETS...``, ``--all`` and ``--n`` options to a command.
-
-    What ``--n`` counts is up to each command, which says so in its help.
-    """
-
-    f = click.option(
-        "--n",
-        type=int,
-        default=None,
-        help="Process only N items per dataset (see above for which).",
-    )(f)
-    f = click.option("--all", is_flag=True, help="Use every dataset.")(f)
-    return click.argument("datasets", nargs=-1)(f)

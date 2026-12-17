@@ -7,12 +7,11 @@ from mosaicolabs_cli.utils.mosaico_profile import MosaicoProfile
 from rich.console import Console
 from rich.table import Table
 
-from . import ros_bridge
 from .helper import connect
 from .ros_bridge import (
+    extract_datasets,
     load_datasets,
     prune_datasets,
-    unload_datasets,
 )
 
 AVAILABLE_DATASET_MAP = {
@@ -45,9 +44,7 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 )
 def run_dataset_injestor(datasets, all, n_bags):
     """
-    Mosaico dataset loader Runner
-
-    This utility allows you to start rosbags dataset injestion
+    Ingest rosbag datasets into Mosaico.
     """
     if all:
         datasets = list(AVAILABLE_DATASET_MAP.values())
@@ -56,13 +53,13 @@ def run_dataset_injestor(datasets, all, n_bags):
 
     if not datasets:
         click.secho(
-            "No datasets to injest requested. Please run the command with --help to see all available  Datasets",
+            "No datasets to ingest requested. Please run the command with --help to see all available datasets",
             fg="cyan",
             bold=True,
         )
         sys.exit(0)
 
-    click.secho(f"Requested injestion of {datasets} dataset(s)", fg="cyan", bold=True)
+    click.secho(f"Requested ingestion of {datasets} dataset(s)", fg="cyan", bold=True)
 
     try:
         load_datasets(datasets, n_bags)
@@ -89,9 +86,7 @@ def run_dataset_injestor(datasets, all, n_bags):
 )
 def run_dataset_eraser(datasets, all, n_bags):
     """
-    Mosaico dataset Pruning Runner
-
-    This utility allows you to start rosbags dataset injestion
+    Delete a dataset's sequences from Mosaico (local rosbags are untouched).
     """
     if all:
         datasets = list(AVAILABLE_DATASET_MAP.values())
@@ -100,7 +95,7 @@ def run_dataset_eraser(datasets, all, n_bags):
 
     if not datasets:
         click.secho(
-            "No datasets to injest requested. Please run the command with --help to see all available  Datasets",
+            "No datasets to delete requested. Please run the command with --help to see all available datasets",
             fg="cyan",
             bold=True,
         )
@@ -122,20 +117,18 @@ def run_dataset_eraser(datasets, all, n_bags):
     "datasets",
     multiple=True,
     type=click.Choice(list(AVAILABLE_DATASET_MAP.keys()), case_sensitive=False),
-    help="Dataset to delete. Can be repeated to select multiple datasets.",
+    help="Dataset to reconstruct. Can be repeated to select multiple datasets.",
 )
 @click.option("--all", is_flag=True, help="Considers all defined datasets.")
 @click.option(
     "--n_sequences",
     default=None,
     type=int,
-    help="Number of bags to delete per dataset. Omit to delete all available bags.",
+    help="Number of bags to reconstruct per dataset. Omit to reconstruct all available bags.",
 )
 def run_unload_datasets(datasets, all, n_sequences):
     """
-    Mosaico dataset Pruning Runner
-
-    This utility allows you to start rosbags dataset injestion
+    Reconstruct rosbags from the sequences stored in Mosaico.
     """
     if all:
         datasets = list(AVAILABLE_DATASET_MAP.values())
@@ -144,16 +137,18 @@ def run_unload_datasets(datasets, all, n_sequences):
 
     if not datasets:
         click.secho(
-            "No datasets to injest requested. Please run the command with --help to see all available  Datasets",
+            "No datasets to reconstruct requested. Please run the command with --help to see all available datasets",
             fg="cyan",
             bold=True,
         )
         sys.exit(0)
 
-    click.secho(f"Requested pruning of {datasets} dataset(s)", fg="cyan", bold=True)
+    click.secho(
+        f"Requested reconstruction of {datasets} dataset(s)", fg="cyan", bold=True
+    )
 
     try:
-        unload_datasets(datasets, n_sequences)
+        extract_datasets(datasets, n_sequences)
 
     except Exception as e:
         click.secho(f"\nExecution failed: {e}", fg="red", bold=True)
@@ -278,28 +273,3 @@ def run_check_timestream_start(timeout):
     except Exception as e:
         click.secho(f"\nExecution failed: {e}", fg="red", bold=True)
         sys.exit(1)
-
-
-# ---------------------------------------------------------------------------
-# mosaico-datasets: `<verb> <bridge>`, same order as the `mosaico` CLI
-# ---------------------------------------------------------------------------
-
-BRIDGES = {"ros": ros_bridge}
-
-
-@click.group(context_settings=CONTEXT_SETTINGS)
-def main():
-    """Inject, extract and delete test datasets on a Mosaico server.
-
-    The connection comes from your default Mosaico profile
-    (see `mosaico profile ls`) or the MOSAICO_* environment variables.
-    """
-
-
-for verb in ("inject", "extract", "delete"):
-    group = click.Group(verb, help=f"{verb.capitalize()} datasets. Pick a bridge.")
-    for name, bridge in BRIDGES.items():
-        group.add_command(getattr(bridge, verb), name)
-    main.add_command(group)
-
-main.add_command(run_check_timestream_start, "check-start-streaming")

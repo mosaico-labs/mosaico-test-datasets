@@ -3,8 +3,7 @@ ROS bridge for the Mosaico dataset CLI.
 
 Per-dataset configuration (:class:`RosDataset`, read from ``dataset.toml``),
 metadata and rosbag discovery, the operations that load, reconstruct and
-prune rosbag datasets on Mosaico, and the ``inject`` / ``extract`` /
-``delete`` click commands that ``cli.py`` registers under the ``ros`` name.
+prune rosbag datasets on Mosaico. The click entry points live in ``cli.py``.
 """
 
 import json
@@ -14,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-import click
 from mosaicolabs import SessionLevelErrorPolicy
 from mosaicolabs.bridges.ros import (
     RosbagInjector,
@@ -31,12 +29,7 @@ from rosbags.rosbag2 import StoragePlugin
 from rosbags.typesys import Stores
 
 from . import BASE_DIR, DATASETS_DIR
-from .helper import (
-    DATASET_CONFIG_FILENAME,
-    connect,
-    dataset_options,
-    discover_datasets,
-)
+from .helper import DATASET_CONFIG_FILENAME, connect, discover_datasets
 
 # Initialize Rich Console for beautiful terminal output
 console = Console()
@@ -49,29 +42,34 @@ class RosDataset:
     bags: Path
     ros_distro: Stores
     topics: list[str] | None = None
-    output: Path = Path("/mnt/datasets/bags/reconstructed")
+    output: Path | None = None  # default: <bags>/../reconstructed
     storage_plugin: StoragePlugin = StoragePlugin.MCAP  # ignored by the SDK for ROS1
     start_ns: int | None = None
     end_ns: int | None = None
 
+    @classmethod
+    def from_toml(cls, folder: Path) -> "RosDataset":
+        """Read ``folder/dataset.toml``. Any problem raises ValueError naming the file."""
 
-def load(folder: Path) -> RosDataset:
-    """Read ``folder/dataset.toml``. Any problem raises ValueError naming the file."""
-
-    file = folder / DATASET_CONFIG_FILENAME
-    try:
-        data = tomllib.loads(file.read_text())
-        ds = RosDataset(**data)
-        ds.ros_distro = Stores[ds.ros_distro]
-        if "storage_plugin" in data:
-            ds.storage_plugin = StoragePlugin[ds.storage_plugin]
-        # relative paths resolve against the dataset folder; absolute ones pass through
-        ds.bags, ds.output = folder / ds.bags, folder / ds.output
-        return ds
-    except KeyError as e:
-        raise ValueError(f"{file.relative_to(BASE_DIR)}: unknown value {e}") from None
-    except (OSError, TypeError, ValueError) as e:  # TOMLDecodeError is a ValueError
-        raise ValueError(f"{file.relative_to(BASE_DIR)}: {e}") from None
+        file = folder / DATASET_CONFIG_FILENAME
+        try:
+            data = tomllib.loads(file.read_text())
+            ds = cls(**data)
+            ds.ros_distro = Stores[ds.ros_distro]
+            if "storage_plugin" in data:
+                ds.storage_plugin = StoragePlugin[ds.storage_plugin]
+            # relative paths resolve against the dataset folder; absolute ones pass through
+            ds.bags = folder / ds.bags
+            ds.output = (
+                folder / ds.output if ds.output else ds.bags.parent / "reconstructed"
+            )
+            return ds
+        except KeyError as e:
+            raise ValueError(
+                f"{file.relative_to(BASE_DIR)}: unknown value {e}"
+            ) from None
+        except (OSError, TypeError, ValueError) as e:  # TOMLDecodeError is a ValueError
+            raise ValueError(f"{file.relative_to(BASE_DIR)}: {e}") from None
 
 
 def load_all(names: Optional[list[str]] = None) -> dict[Path, RosDataset]:
@@ -80,7 +78,7 @@ def load_all(names: Optional[list[str]] = None) -> dict[Path, RosDataset]:
     configs, errors = {}, []
     for folder in discover_datasets(DATASETS_DIR, names):
         try:
-            configs[folder] = load(folder)
+            configs[folder] = RosDataset.from_toml(folder)
         except ValueError as e:
             errors.append(str(e))
     if errors:
@@ -191,7 +189,7 @@ def load_datasets(
             f"[bold green]Loading {len(filtered_rosbags)} from {len(ros_bag_paths)} found bags from {ds.bags} [/bold green]"
         )
 
-        # 3) Injesting rosbags
+        # 3) Ingesting rosbags
 
         # Create statistics table
         table = Table(title="Uploading Rosbag Time Table")
@@ -206,7 +204,7 @@ def load_datasets(
         for bag_path in filtered_rosbags:
             if not bag_path.is_file():
                 console.print(
-                    f"[bold yellow]{bag_path} is not a rosbag file. Skipping injestion[/bold yellow]"
+                    f"[bold yellow]{bag_path} is not a rosbag file. Skipping ingestion[/bold yellow]"
                 )
                 continue
 
@@ -229,7 +227,7 @@ def load_datasets(
 
             rosbag_size_mb = bag_path.stat().st_size / (1024 * 1024)
             console.print(
-                f"[bold green]Starting ROS injestion {injestor_config.sequence_name} - Size (MB): {rosbag_size_mb:.2f} - bag number {loaded_bags + 1}/{len(filtered_rosbags)} [/bold green]"
+                f"[bold green]Starting ROS ingestion {injestor_config.sequence_name} - Size (MB): {rosbag_size_mb:.2f} - bag number {loaded_bags + 1}/{len(filtered_rosbags)} [/bold green]"
             )
 
             injestor = RosbagInjector(injestor_config)
@@ -263,7 +261,7 @@ def load_datasets(
 
             loaded_bags += 1
             console.print(
-                f"[bold green]Finished ROS injestion {injestor_config.sequence_name} of {loaded_bags}/{len(filtered_rosbags)} [/bold green]"
+                f"[bold green]Finished ROS ingestion {injestor_config.sequence_name} of {loaded_bags}/{len(filtered_rosbags)} [/bold green]"
             )
 
         console.print(table)
@@ -275,7 +273,7 @@ def load_datasets(
         )
 
 
-def unload_datasets(
+def extract_datasets(
     datasets_name_to_unload: Optional[list[str]] = None,
     n_sequences: Optional[int] = None,
 ) -> None:
@@ -299,7 +297,7 @@ def unload_datasets(
     for dataset_path, ds in datasets.items():
         console.print(
             Panel(
-                f"[bold green] Started loading datasets {dataset_path.name} [/bold green]"
+                f"[bold green] Started reconstructing dataset {dataset_path.name} [/bold green]"
             )
         )
 
@@ -315,17 +313,17 @@ def unload_datasets(
         filtered_ros_bag_paths = ros_bag_paths[:n_sequences]
 
         console.print(
-            f"[bold green]Loading {len(filtered_ros_bag_paths)} from {len(ros_bag_paths)} found bags from {ds.bags} [/bold green]"
+            f"[bold green]Reconstructing {len(filtered_ros_bag_paths)} from {len(ros_bag_paths)} found bags from {ds.bags} [/bold green]"
         )
 
         # Create statistics table
-        table = Table(title="Unloading Rosbag Time Table")
+        table = Table(title="Reconstruction Rosbag Time Table")
 
         # Add columns
         table.add_column("Rosbag name", style="magenta")
         table.add_column("Mosaico sequence size (Gb)", style="magenta")
         table.add_column("Reconstructed bag size (Gb)", style="magenta")
-        table.add_column("Unloading time (s)", style="green")
+        table.add_column("Reconstruction time (s)", style="green")
 
         unloaded_bags = 0
         for bag_path in filtered_ros_bag_paths:
@@ -406,69 +404,6 @@ def unload_datasets(
 
         console.print(
             Panel(
-                f"[bold green]Finished unloading datasets {dataset_path.name}[/bold green]"
+                f"[bold green]Finished reconstructing dataset {dataset_path.name}[/bold green]"
             )
         )
-
-
-# ---------------------------------------------------------------------------
-# Click commands, registered by cli.py as `<verb> ros`
-# ---------------------------------------------------------------------------
-
-
-def _select(datasets: tuple[str, ...], all: bool) -> list[str]:
-    """Validate the requested dataset names against the folders on disk."""
-
-    valid = sorted(p.name for p in discover_datasets(DATASETS_DIR))
-    if all:
-        return valid
-    if not datasets:
-        raise click.UsageError(
-            f"Give dataset names or --all. Valid names: {', '.join(valid)}"
-        )
-    unknown = [d for d in datasets if d not in valid]
-    if unknown:
-        raise click.BadParameter(
-            f"unknown dataset(s) {', '.join(unknown)}. Valid names: {', '.join(valid)}",
-            param_hint="DATASETS",
-        )
-    return list(datasets)
-
-
-def _run(fn, *args) -> None:
-    """Run an operation, turning any failure into a clean exit code 1."""
-
-    try:
-        fn(*args)
-    except Exception as e:
-        raise click.ClickException(str(e)) from e
-
-
-@click.command()
-@dataset_options
-def inject(datasets, all, n):
-    """Inject rosbag datasets into Mosaico.
-
-    --n N injects the first N bags of each dataset not yet on the server.
-    """
-    _run(load_datasets, _select(datasets, all), n)
-
-
-@click.command()
-@dataset_options
-def extract(datasets, all, n):
-    """Reconstruct rosbags from the sequences stored in Mosaico.
-
-    --n N reconstructs the first N bags of each dataset.
-    """
-    _run(unload_datasets, _select(datasets, all), n)
-
-
-@click.command()
-@dataset_options
-def delete(datasets, all, n):
-    """Delete a dataset's sequences from Mosaico.
-
-    --n N deletes up to N of each dataset's sequences on the server.
-    """
-    _run(prune_datasets, _select(datasets, all), n)
