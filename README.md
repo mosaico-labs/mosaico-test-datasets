@@ -14,7 +14,8 @@ different ROS distributions and robot platforms.
 - [Installation](#installation)
   - [Running Mosaico Server](#running-mosaico-server)
 - [Datasets](#datasets)
-- [Global Configurations](#global-configurations)
+  - [Connection](#connection)
+  - [Dataset Configuration](#dataset-configuration)
 - [Commands](#commands)
   - [1. Loading Datasets](#1-loading-datasets)
   - [2. Reconstructing Datasets](#2-reconstructing-datasets)
@@ -29,7 +30,7 @@ different ROS distributions and robot platforms.
 
 | Requirement | Version |
 |---|---|
-| Python | ≥ 3.13 |
+| Python | ≥ 3.11 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | ≥ 0.13 |
 | Docker + Docker Compose | any recent version |
 
@@ -56,19 +57,44 @@ uv sync
 All the next `commands` expect a live Mosaico server to be reachable. Create the Mosaico Server as you prefer and verify its presence with:
 
 ```bash
-# Verify the daemon is listening on specified ip:port (in this case localhost:6276)
+# Verify the daemon is listening on specified ip:port (in this case localhost:6726)
 curl http://localhost:6726
 ```
 ---
 ## Datasets
 
-### Global Configurations
+Every folder under [src/Datasets/ros/](src/Datasets/ros/) that contains a
+`dataset.toml` is a dataset. There is no global configuration file: each
+`dataset.toml` describes one dataset, and anything it leaves out falls back to
+the defaults in the table below.
 
-The [configs.py](src/configs.py) file contains the global configurations shared among all the present [Datasets](src/Datasets/ros/). Any key defined in a dataset-level `configs.py` overrides the corresponding global value (i.e. [src/Datasets/ros/Agrikola/configs.py](src/Datasets/ros/Agrikola/configs.py)).
+### Connection
+
+The commands do not read the server address from the datasets. They connect
+with your default Mosaico profile (see `mosaico profile ls`) or the
+`MOSAICO_*` environment variables, the same way the `mosaico` CLI does.
+
+### Dataset Configuration
+
+| Key | Description | Default |
+|---|---|---|
+| `bags` | Directory containing the rosbags (searched recursively) | required |
+| `ros_distro` | `rosbags` store name, e.g. `"ROS2_JAZZY"`, `"ROS1_NOETIC"` | required |
+| `topics` | Topic patterns to include; prefix a pattern with `!` to exclude it | all topics |
+| `output` | Directory where [reconstructed](#2-reconstructing-datasets) rosbags are written | `reconstructed/` next to the `bags` directory |
+| `storage_plugin` | Rosbag2 format for reconstructed bags: `"MCAP"` or `"SQLITE3"` (ignored for ROS1) | `"MCAP"` |
+| `start_ns` | Only reconstruct messages at or after this timestamp (nanoseconds) | from the start |
+| `end_ns` | Only reconstruct messages at or before this timestamp (nanoseconds) | until the end |
+
+Relative paths resolve against the dataset folder; absolute paths are used
+as they are. A misspelled key or an unknown value is reported with the file
+name before any work is sent to the server.
+
+To disable a dataset without deleting it, rename its `dataset.toml`
+(for example to `dataset.disabled.toml`, as for NiuLinx).
 
 > **Note** — Before ingesting a dataset make sure the rosbag files are present
-> on disk at the path configured in the dataset's `configs.py`
-> (see [`PATH_TO_BAGS`](#configuration-keys)). Each dataset folder that ships
+> on disk at the dataset's `bags` path. Each dataset folder that ships
 > a download script can be used to fetch the bags automatically, e.g.:
 >
 > ```bash
@@ -106,25 +132,6 @@ for smoke-testing without waiting for a full ingest:
 uv run mosaicolabs.datasets.ingest_rosbags --datasets autoware --n_bags 3
 ```
 
-#### Configuration Keys
-
-Every dataset is configured through a `configs.py` file. The following keys
-are recognised:
-
-| Key | Description | Default |
-|---|---|---|
-| `MOSAICO_HOST` | Hostname of the Mosaico daemon | `localhost` |
-| `MOSAICO_PORT` | Port of the Mosaico daemon | `6726` |
-| `PATH_TO_BAGS` | Absolute path to the directory containing the rosbags | `""` |
-| `ROS_DISTRO` | `rosbags` store type (e.g. `Stores.ROS2_JAZZY`) | `None` |
-| `TOPICS_TO_FILTER` | List of topic patterns to include/exclude (`!` prefix to exclude) | `None` (all topics) |
-| `API_KEY` | Mosaico API key for authenticated instances | `None` |
-| `ENABLE_TLS` | Whether to connect to the Mosaico daemon over TLS | `False` |
-| `TLS_CERT_PATH` | Path to a TLS certificate for encrypted connections | `None` |
-
-Global defaults live in `src/configs.py`. Any key defined in a
-dataset-level `configs.py` overrides the corresponding global value.
-
 ---
 
 ### 2. Reconstructing Datasets
@@ -157,26 +164,12 @@ dataset — useful for smoke-testing without waiting for a full round-trip:
 uv run mosaicolabs.datasets.reconstruct_rosbags --datasets autoware --n_sequences 3
 ```
 
-For every rosbag found under the dataset's `PATH_TO_BAGS`, the command
-derives the matching sequence name, downloads it from the Mosaico instance
-configured in the dataset's `configs.py`, and writes it back out as a new
-rosbag under `PATH_TO_RECONSTRUCTED_BAGS`, using the format selected via
-`STORAGE_PLUGIN`. Existing files at the destination are overwritten.
-
-#### Reconstruction-specific configuration keys
-
-In addition to the [general configuration keys](#configuration-keys), the
-following keys control the reconstruction behaviour:
-
-| Key | Description | Default |
-|---|---|---|
-| `PATH_TO_RECONSTRUCTED_BAGS` | Directory where reconstructed rosbags are written | `"mnt/datasets/bags/reconstructed"` |
-| `STORAGE_PLUGIN` | Rosbag2 storage format used for the reconstructed bags (`StoragePlugin.MCAP` or `StoragePlugin.SQLITE3`) | `StoragePlugin.MCAP` |
-| `START_TIMESTAMP_NS` | Only reconstruct messages at or after this timestamp (nanoseconds) | `None` (from the start) |
-| `END_TIMESTAMP_NS` | Only reconstruct messages at or before this timestamp (nanoseconds) | `None` (until the end) |
-
-Global defaults live in `src/configs.py`. Any key defined in a
-dataset-level `configs.py` overrides the corresponding global value.
+For every rosbag found under the dataset's `bags` directory, the command
+derives the matching sequence name, downloads it from the Mosaico server and
+writes it back out as a new rosbag under the dataset's `output` directory,
+using the format set by `storage_plugin`. Existing files at the destination
+are overwritten. `start_ns` / `end_ns` restrict the reconstructed time range
+(see [Dataset Configuration](#dataset-configuration)).
 
 ---
 
@@ -209,10 +202,9 @@ when you only want to free up a portion of the loaded data:
 uv run mosaicolabs.datasets.delete_rosbags --datasets autoware --n_bags 3
 ```
 
-The command connects to the Mosaico instance configured in the dataset's
-`configs.py`, lists all sequences currently loaded on the server, and deletes
-only the ones whose names match rosbag files found under `PATH_TO_BAGS`.
-Sequences that belong to other datasets are never touched.
+The command lists all sequences currently loaded on the server and deletes
+only the ones whose names match rosbag files found under the dataset's `bags`
+directory. Sequences that belong to other datasets are never touched.
 
 ---
 
@@ -232,7 +224,7 @@ uv run mosaicolabs.datasets.check_start_streaming --timeout 2.0
 ```
 
 Unlike the other commands, this one is not scoped by `--datasets`/`--all`: it
-connects using the global configuration in `src/configs.py` and reports on
+reports on
 every sequence currently loaded on the server, regardless of which dataset
 originally loaded it.
 
@@ -262,38 +254,32 @@ Follow these steps to register a new ROS bag dataset.
 ### 1. Create the dataset folder
 
 Create a new sub-directory under `src/Datasets/ros/` whose name will be used as
-the dataset identifier. The folder **must** contain a `configs.py` file (even
-if empty).
+the dataset identifier, with a `dataset.toml` inside.
 
 ```
 src/Datasets/ros/
 └── MyDataset/
-    └── configs.py
+    └── dataset.toml
 ```
 
 ### 2. Configure the dataset
 
-Edit `src/Datasets/ros/MyDataset/configs.py` and set at least `PATH_TO_BAGS` and
-`ROS_DISTRO`. Take `src/Datasets/ros/Autoware/configs.py` as a reference:
+Set at least `bags` and `ros_distro` (see
+[Dataset Configuration](#dataset-configuration) for every key). Take
+`src/Datasets/ros/Autoware/dataset.toml` as a reference:
 
-```python
-from rosbags.typesys import Stores
-from pathlib import Path
-
-PATH_TO_BAGS = "mnt/datasets/bags/MyDataset"
-ROS_DISTRO = Stores.ROS2_JAZZY  # or Stores.ROS1_NOETIC, etc.
+```toml
+bags = "/mnt/datasets/bags/MyDataset"
+ros_distro = "ROS2_JAZZY"  # or "ROS1_NOETIC", etc.
 
 # Optional: restrict which topics are injected.
 # Prefix a pattern with '!' to exclude it.
-TOPICS_TO_FILTER = [
+topics = [
     "/sensors/lidar/points",
     "/sensors/camera/*",
     "!/sensors/camera/raw",
 ]
 ```
-
-Only the keys you define will override the global defaults; the rest inherit
-from `src/configs.py`.
 
 ### 3. Register the dataset in the CLI
 
